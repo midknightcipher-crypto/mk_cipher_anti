@@ -1,0 +1,51 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 60 11% 96%;
+    --foreground: 0 0% 4%;
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 4%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 4%;
+    --primary: 0 0% 4%;
+    --primary-foreground: 0 0% 98%;
+    --secondary: 60 5% 91%;
+    --secondary-foreground: 0 0% 10%;
+    --muted: 60 5% 92%;
+    --muted-foreground: 0 0% 43%;
+    --accent: 60 5% 90%;
+    --accent-foreground: 0 0% 4%;
+    --destructive: 0 42% 38%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 60 5% 89%;
+    --input: 60 5% 85%;
+    --ring: 0 0% 10%;
+    --radius: 0.125rem;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans;
+  }
+}
+
+@layer utilities {
+  .hairline-b {
+    @apply border-b border-hairline;
+  }
+  .hairline-t {
+    @apply border-t border-hairline;
+  }
+}
