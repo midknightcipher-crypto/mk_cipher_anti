@@ -35,7 +35,11 @@ interface CartState {
   closeDrawer: () => void;
   setCart: (cart: CartResponse) => void;
   fetchCart: () => Promise<void>;
-  addItem: (variantId: string, quantity?: number) => Promise<boolean>;
+  addItem: (
+    variantId: string,
+    quantity?: number,
+    options?: { openDrawer?: boolean },
+  ) => Promise<boolean>;
   updateQuantity: (itemId: string, quantity: number) => Promise<void>;
   removeItem: (itemId: string) => Promise<void>;
   applyCoupon: (code: string) => Promise<boolean>;
@@ -71,7 +75,8 @@ export const useCartStore = create<CartState>((set) => ({
     }
   },
 
-  addItem: async (variantId, quantity = 1) => {
+  addItem: async (variantId, quantity = 1, options) => {
+    const shouldOpen = options?.openDrawer ?? true;
     set({ loading: true, error: null });
     try {
       const data = await apiFetch<CartResponse>("/cart/items", {
@@ -79,7 +84,7 @@ export const useCartStore = create<CartState>((set) => ({
         body: JSON.stringify({ variant_id: variantId, quantity }),
         skipAuthRefresh: true,
       });
-      set({ cart: data, loading: false, isOpen: true, initialized: true });
+      set({ cart: data, loading: false, isOpen: shouldOpen, initialized: true });
       return true;
     } catch (err) {
       set({

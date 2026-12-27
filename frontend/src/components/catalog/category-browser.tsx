@@ -19,6 +19,7 @@ interface CategoryBrowserProps {
   initialSubcategory: string;
   initialSort: string;
   initialFilters: FilterValues;
+  showCounts?: boolean;
 }
 
 const SORT_OPTIONS = [
@@ -37,6 +38,7 @@ export function CategoryBrowser({
   initialSubcategory,
   initialSort,
   initialFilters,
+  showCounts = false,
 }: CategoryBrowserProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -198,7 +200,9 @@ export function CategoryBrowser({
                   }`}
                 >
                   {pc.name}
-                  <span className="ml-1.5 text-[10px] text-stone">({pc.product_count})</span>
+                  {showCounts ? (
+                    <span className="ml-1.5 text-[10px] text-stone/70">({pc.product_count})</span>
+                  ) : null}
                 </Link>
               );
             })}
@@ -308,9 +312,11 @@ export function CategoryBrowser({
                 >
                   All
                 </span>
-                <span className="text-[10px] text-stone">
-                  {category?.product_count ?? initialData.meta.total_items}
-                </span>
+                {showCounts ? (
+                  <span className="text-[10px] text-stone/70">
+                    {category?.product_count ?? initialData.meta.total_items}
+                  </span>
+                ) : null}
               </button>
 
               {initialData.subcategories.map((sub) => {
@@ -355,7 +361,9 @@ export function CategoryBrowser({
                     >
                       {sub.name}
                     </span>
-                    <span className="text-[10px] text-stone">{sub.product_count}</span>
+                    {showCounts ? (
+                      <span className="text-[10px] text-stone/70">{sub.product_count}</span>
+                    ) : null}
                   </button>
                 );
               })}

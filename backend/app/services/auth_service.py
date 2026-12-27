@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -28,6 +29,8 @@ from app.schemas.auth import (
     VerifyEmailRequest,
 )
 from app.schemas.user import UserProfileResponse
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -123,6 +126,7 @@ class AuthService:
 
         customer_role = self._users.get_role_by_slug(db, "customer")
         if customer_role is None:
+            logger.error("Registration blocked: default 'customer' role missing in roles table.")
             raise AppError(
                 code="configuration_error",
                 message="Default customer role is missing. Run database seed first.",
@@ -155,6 +159,7 @@ class AuthService:
         permissions = self._users.get_permission_codes(db, user.id)
         db.commit()
         db.refresh(user)
+        logger.info("Registered new customer account user_id=%s", user.id)
 
         self._email.send_verification_email(to_email=user.email, raw_token=raw_verify_token)
 
@@ -221,6 +226,7 @@ class AuthService:
         permissions = self._users.get_permission_codes(db, user.id)
         db.commit()
         db.refresh(user)
+        logger.info("Customer signed in user_id=%s", user.id)
 
         profile = UserProfileResponse(
             id=user.id,
@@ -448,6 +454,7 @@ class AuthService:
         permissions = self._users.get_permission_codes(db, user.id)
         db.commit()
         db.refresh(user)
+        logger.info("Customer changed password user_id=%s", user.id)
 
         profile = UserProfileResponse(
             id=user.id,

@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, RotateCcw } from "lucide-react";
 
 import { fetchCategoriesTreeServer } from "@/lib/storefront-api";
 
@@ -8,17 +8,58 @@ export const dynamic = "force-dynamic";
 
 export const metadata = {
   title: "Categories",
-  description: "Explore all MIDKNIGHT CIPHER menswear categories and subcategories.",
+  description: "Explore all menswear categories and subcategories.",
 };
 
-export default async function CategoriesIndexPage() {
-  const categories = await fetchCategoriesTreeServer();
+interface CategoriesIndexPageProps {
+  searchParams: Promise<{ from?: string; q?: string }>;
+}
+
+export default async function CategoriesIndexPage({ searchParams }: CategoriesIndexPageProps) {
+  const [categories, sp] = await Promise.all([
+    fetchCategoriesTreeServer(),
+    searchParams,
+  ]);
+  const cameFromSearch = sp.from === "search";
+  const lastQuery = (sp.q ?? "").trim();
+  const backToSearchHref = lastQuery ? `/search?q=${encodeURIComponent(lastQuery)}` : "/search";
 
   return (
     <div className="container py-12 lg:py-16">
+      {cameFromSearch ? (
+        <div className="mb-8 flex flex-col justify-between gap-3 border border-hairline bg-white px-5 py-4 sm:flex-row sm:items-center">
+          <p className="text-xs text-charcoal">
+            {lastQuery ? (
+              <>
+                No matches for <span className="font-medium text-obsidian">“{lastQuery}”</span>?
+                Browse by category below or adjust your search.
+              </>
+            ) : (
+              "Explore by category below or return to search with fresh filters."
+            )}
+          </p>
+          <div className="flex flex-wrap items-center gap-4">
+            <Link
+              href={backToSearchHref}
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-nav text-obsidian underline underline-offset-4 hover:opacity-65"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Search
+            </Link>
+            <Link
+              href="/search"
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-nav text-stone hover:text-obsidian"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Reset Filters
+            </Link>
+          </div>
+        </div>
+      ) : null}
+
       <div className="mb-12 border-b border-hairline pb-8">
         <p className="text-[11px] font-medium uppercase tracking-nav text-stone">
-          MIDKNIGHT CIPHER
+          Directory
         </p>
         <h1 className="mt-2 font-display text-4xl font-normal text-obsidian sm:text-5xl">
           Shop by Category
@@ -84,19 +125,17 @@ export default async function CategoriesIndexPage() {
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                       <Link
                         href={`/categories/${cat.slug}`}
-                        className="flex items-center justify-between border border-obsidian bg-obsidian px-4 py-3 text-xs font-medium uppercase tracking-nav text-white transition-opacity hover:opacity-85"
+                        className="flex items-center justify-center border border-obsidian bg-obsidian px-4 py-3 text-xs font-medium uppercase tracking-nav text-white transition-opacity hover:opacity-85"
                       >
                         <span>All</span>
-                        <span className="text-[10px] text-neutral-300">{cat.product_count}</span>
                       </Link>
                       {cat.subcategories.map((sub) => (
                         <Link
                           key={sub.id}
                           href={`/categories/${cat.slug}?subcategory=${encodeURIComponent(sub.slug)}`}
-                          className="flex items-center justify-between border border-hairline bg-white px-4 py-3 text-xs font-medium text-obsidian transition-colors hover:border-obsidian"
+                          className="flex items-center justify-center border border-hairline bg-white px-4 py-3 text-xs font-medium text-obsidian transition-colors hover:border-obsidian"
                         >
                           <span className="truncate">{sub.name}</span>
-                          <span className="ml-2 text-[10px] text-stone">{sub.product_count}</span>
                         </Link>
                       ))}
                     </div>

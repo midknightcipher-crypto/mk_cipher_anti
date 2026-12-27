@@ -317,7 +317,7 @@ def test_guest_cart_merges_into_user_cart_on_login(live_client: TestClient) -> N
     tag = uuid4().hex[:8]
     email = f"mc-merge-{tag}@example.com"
     password = "MergePass123"
-    guest_token = f"guest-{tag}"
+    guest_token = f"guest-token-{tag}"
     product_id = None
     variant_id = None
 

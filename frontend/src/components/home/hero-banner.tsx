@@ -14,7 +14,7 @@ export function HeroBannerSection({ section }: { section: HomepageSection }) {
   const eyebrow =
     typeof section.config.eyebrow === "string"
       ? section.config.eyebrow
-      : "MIDKNIGHT CIPHER";
+      : "Monochrome Menswear";
   const imageUrl = banner?.desktop_image_url ?? "/images/hero-banner.jpg";
 
   return (

@@ -312,7 +312,7 @@ export default function CheckoutPage() {
       <div className="mb-10 flex flex-wrap items-end justify-between gap-4 border-b border-hairline pb-6">
         <div>
           <p className="text-[11px] font-medium uppercase tracking-nav text-stone">
-            MIDKNIGHT CIPHER
+            Order Summary
           </p>
           <h1 className="mt-2 font-display text-4xl font-normal text-obsidian sm:text-5xl">
             Checkout

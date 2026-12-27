@@ -1,44 +1,50 @@
-"""Apply database/seed.sql idempotently and print core table counts."""
-
+#!/usr/bin/env python3
+"""
+Apply seed data to the database.
+Run this from the backend directory with: python scripts/apply_seed.py
+"""
+import os
+import sys
 from pathlib import Path
 
-from sqlalchemy import text
+# Add parent directory to path for imports
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from app.db.session import engine
+import psycopg
+from dotenv import load_dotenv
 
-ROOT_DIR = Path(__file__).resolve().parents[2]
-SEED_SQL_PATH = ROOT_DIR / "database" / "seed.sql"
+# Load environment variables
+load_dotenv()
 
+DATABASE_URL = os.getenv("DATABASE_URL")
+if not DATABASE_URL:
+    print("ERROR: DATABASE_URL environment variable not set.")
+    print("Set it with: $env:DATABASE_URL = 'your_connection_string'")
+    sys.exit(1)
 
-def main() -> None:
-    seed_sql = SEED_SQL_PATH.read_text(encoding="utf-8")
-    with engine.begin() as conn:
-        conn.execute(text(seed_sql))
-    with engine.connect() as conn:
-        counts = {
-            "tables": conn.execute(
-                text(
-                    "SELECT COUNT(*) FROM information_schema.tables "
-                    "WHERE table_schema = 'public' AND table_type = 'BASE TABLE' "
-                    "AND table_name != 'alembic_version'"
-                )
-            ).scalar_one(),
-            "roles": conn.execute(text("SELECT COUNT(*) FROM roles")).scalar_one(),
-            "permissions": conn.execute(text("SELECT COUNT(*) FROM permissions")).scalar_one(),
-            "role_permissions": conn.execute(
-                text("SELECT COUNT(*) FROM role_permissions")
-            ).scalar_one(),
-            "departments": conn.execute(text("SELECT COUNT(*) FROM departments")).scalar_one(),
-            "categories": conn.execute(text("SELECT COUNT(*) FROM categories")).scalar_one(),
-            "sizes": conn.execute(text("SELECT COUNT(*) FROM sizes")).scalar_one(),
-            "colors": conn.execute(text("SELECT COUNT(*) FROM colors")).scalar_one(),
-            "site_settings": conn.execute(text("SELECT COUNT(*) FROM site_settings")).scalar_one(),
-            "homepage_sections": conn.execute(
-                text("SELECT COUNT(*) FROM homepage_sections")
-            ).scalar_one(),
-        }
-    print("Seed applied successfully:", counts)
+# Path to seed.sql (in parent database directory)
+seed_path = Path(__file__).parent.parent.parent / "database" / "seed.sql"
 
+if not seed_path.exists():
+    print(f"ERROR: Seed file not found at {seed_path}")
+    sys.exit(1)
 
-if __name__ == "__main__":
-    main()
+print(f"Connecting to database...")
+print(f"Seed file: {seed_path}")
+
+try:
+    # Read the seed SQL file
+    with open(seed_path, 'r', encoding='utf-8') as f:
+        seed_sql = f.read()
+
+    # Connect and execute
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            print("Executing seed data...")
+            cur.execute(seed_sql)
+            conn.commit()
+            print("✓ Seed data applied successfully!")
+
+except Exception as e:
+    print(f"ERROR: Failed to apply seed data: {e}")
+    sys.exit(1)

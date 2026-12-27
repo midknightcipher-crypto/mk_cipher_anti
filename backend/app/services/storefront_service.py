@@ -1,5 +1,6 @@
 """Business logic for MIDKNIGHT CIPHER homepage, storefront chrome, catalog, and content."""
 
+import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -34,6 +35,8 @@ from app.schemas.storefront import (
     SocialLink,
     StorefrontChromeResponse,
 )
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_FOOTER_COLUMNS = [
     FooterColumn(
@@ -403,6 +406,7 @@ class StorefrontService:
             message=payload.message,
         )
         db.commit()
+        logger.info("Contact message saved contact_message_id=%s", msg.id)
         return ContactMessageResponse(
             id=msg.id,
             message=(

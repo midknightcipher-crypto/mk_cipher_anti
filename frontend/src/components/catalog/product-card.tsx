@@ -1,11 +1,13 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Heart } from "lucide-react";
+import { Check, Heart, ShoppingBag, Zap } from "lucide-react";
 
 import { discountPercent, formatMoney } from "@/lib/format";
+import { useCartStore } from "@/stores/cart-store";
 import { useWishlistStore } from "@/stores/wishlist-store";
 import type { ProductCard as ProductCardType } from "@/types/storefront";
 
@@ -15,10 +17,22 @@ interface ProductCardProps {
 
 export function ProductCard({ product }: ProductCardProps) {
   const router = useRouter();
+  const addItem = useCartStore((s) => s.addItem);
   const { hasProduct, toggleProduct, busyProductId } = useWishlistStore();
+  const [adding, setAdding] = useState(false);
+  const [buyingNow, setBuyingNow] = useState(false);
+  const [justAdded, setJustAdded] = useState(false);
   const wishlisted = hasProduct(product.id);
-  const busy = busyProductId === product.id;
+  const wishBusy = busyProductId === product.id;
   const discount = discountPercent(product.base_price_minor, product.compare_at_price_minor);
+  const inStock = product.available_stock > 0;
+  const canQuickAction = Boolean(product.default_variant_id) && inStock;
+
+  useEffect(() => {
+    if (!justAdded) return;
+    const timer = setTimeout(() => setJustAdded(false), 1600);
+    return () => clearTimeout(timer);
+  }, [justAdded]);
 
   const handleWishlist = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -29,8 +43,42 @@ export function ProductCard({ product }: ProductCardProps) {
     }
   };
 
+  const handleAddToCart = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!canQuickAction || !product.default_variant_id) {
+      router.push(`/products/${product.slug}`);
+      return;
+    }
+    setAdding(true);
+    const ok = await addItem(product.default_variant_id, 1, { openDrawer: true });
+    setAdding(false);
+    if (ok) {
+      setJustAdded(true);
+    } else {
+      router.push(`/products/${product.slug}`);
+    }
+  };
+
+  const handleBuyNow = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!canQuickAction || !product.default_variant_id) {
+      router.push(`/products/${product.slug}`);
+      return;
+    }
+    setBuyingNow(true);
+    const ok = await addItem(product.default_variant_id, 1, { openDrawer: false });
+    setBuyingNow(false);
+    if (ok) {
+      router.push("/checkout");
+    } else {
+      router.push(`/products/${product.slug}`);
+    }
+  };
+
   return (
-    <article className="group flex flex-col">
+    <article className="group flex h-full flex-col">
       <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#EFEFEB]">
         <Link href={`/products/${product.slug}`} className="block h-full w-full">
           {product.primary_image_url ? (
@@ -75,8 +123,10 @@ export function ProductCard({ product }: ProductCardProps) {
         <button
           type="button"
           onClick={handleWishlist}
-          disabled={busy}
-          aria-label={wishlisted ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
+          disabled={wishBusy}
+          aria-label={
+            wishlisted ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`
+          }
           aria-pressed={wishlisted}
           className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center bg-white/90 text-obsidian backdrop-blur-sm transition-all hover:bg-white disabled:opacity-50"
         >
@@ -94,7 +144,7 @@ export function ProductCard({ product }: ProductCardProps) {
         </p>
         <Link
           href={`/products/${product.slug}`}
-          className="text-sm font-medium text-obsidian transition-colors hover:text-stone"
+          className="line-clamp-2 text-sm font-medium text-obsidian transition-colors hover:text-stone"
         >
           {product.name}
         </Link>
@@ -103,7 +153,8 @@ export function ProductCard({ product }: ProductCardProps) {
           <span className="font-medium text-obsidian">
             {formatMoney(product.base_price_minor, product.currency)}
           </span>
-          {product.compare_at_price_minor && product.compare_at_price_minor > product.base_price_minor ? (
+          {product.compare_at_price_minor &&
+          product.compare_at_price_minor > product.base_price_minor ? (
             <span className="text-xs text-stone line-through">
               {formatMoney(product.compare_at_price_minor, product.currency)}
             </span>
@@ -111,7 +162,7 @@ export function ProductCard({ product }: ProductCardProps) {
         </div>
 
         {product.colors.length > 0 ? (
-          <div className="mt-1.5 flex items-center gap-1.5" aria-label="Available colors">
+          <div className="mt-1 flex items-center gap-1.5" aria-label="Available colors">
             {product.colors.slice(0, 5).map((c) => (
               <span
                 key={c.id}
@@ -122,6 +173,52 @@ export function ProductCard({ product }: ProductCardProps) {
             ))}
           </div>
         ) : null}
+
+        <div className="mt-auto pt-3">
+          {inStock ? (
+            <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={handleAddToCart}
+                disabled={adding || buyingNow}
+                aria-label={`Add ${product.name} to cart`}
+                className="inline-flex h-9 items-center justify-center gap-1 border border-obsidian bg-white px-2 text-[10px] font-medium uppercase tracking-[0.08em] text-obsidian transition-colors hover:bg-alabaster disabled:opacity-50"
+              >
+                {justAdded ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+                    <span>Added</span>
+                  </>
+                ) : (
+                  <>
+                    <ShoppingBag className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                    <span className="truncate">{adding ? "Adding..." : "Add to Cart"}</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleBuyNow}
+                disabled={adding || buyingNow}
+                aria-label={`Buy ${product.name} now`}
+                className="inline-flex h-9 items-center justify-center gap-1 border border-obsidian bg-obsidian px-2 text-[10px] font-medium uppercase tracking-[0.08em] text-white transition-opacity hover:opacity-85 disabled:opacity-50"
+              >
+                <Zap className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                <span className="truncate">{buyingNow ? "Opening..." : "Buy Now"}</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled
+              aria-label={`${product.name} is out of stock`}
+              className="inline-flex h-9 w-full items-center justify-center border border-hairline bg-alabaster px-2 text-[10px] font-medium uppercase tracking-[0.08em] text-stone"
+            >
+              Out of Stock
+            </button>
+          )}
+        </div>
       </div>
     </article>
   );

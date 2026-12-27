@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiClientError, apiFetch } from "@/lib/api-client";
+import { SITE_CONFIG } from "@/lib/constants";
 import type {
   EligibleReturnOrder,
   ReturnPolicy,
@@ -104,8 +105,7 @@ export default function ReturnRequestsPage() {
     const form = new FormData();
     form.append("file", file);
     try {
-      const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
-      const resp = await fetch(`${apiBase}/account/returns/upload-image`, {
+      const resp = await fetch(`${SITE_CONFIG.apiBaseUrl}/account/returns/upload-image`, {
         method: "POST",
         credentials: "include",
         body: form,

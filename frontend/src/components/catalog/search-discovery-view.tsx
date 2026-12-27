@@ -505,7 +505,13 @@ export function SearchDiscoveryView({
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <Button onClick={handleClearAllIncludingSearch}>Clear Search &amp; Filters</Button>
-            <Link href="/categories">
+            <Link
+              href={
+                initialQuery
+                  ? `/categories?from=search&q=${encodeURIComponent(initialQuery)}`
+                  : "/categories?from=search"
+              }
+            >
               <Button variant="outline">Browse Categories</Button>
             </Link>
           </div>

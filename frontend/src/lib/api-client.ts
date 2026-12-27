@@ -84,19 +84,34 @@ export async function apiFetch<T>(path: string, init?: ApiFetchOptions): Promise
   const url = `${SITE_CONFIG.apiBaseUrl}${normalizedPath}`;
 
   const isFormData = typeof FormData !== "undefined" && fetchInit.body instanceof FormData;
-  const doRequest = () => {
+  const doRequest = async () => {
     const guestCartToken = readGuestCartToken();
-    return fetch(url, {
-      ...fetchInit,
-      headers: {
-        Accept: "application/json",
-        ...(fetchInit.body && !isFormData ? { "Content-Type": "application/json" } : {}),
-        ...(guestCartToken ? { [GUEST_CART_HEADER]: guestCartToken } : {}),
-        ...fetchInit.headers,
-      },
-      credentials: "include",
-      cache: "no-store",
-    });
+    try {
+      return await fetch(url, {
+        ...fetchInit,
+        headers: {
+          Accept: "application/json",
+          ...(fetchInit.body && !isFormData ? { "Content-Type": "application/json" } : {}),
+          ...(guestCartToken ? { [GUEST_CART_HEADER]: guestCartToken } : {}),
+          ...fetchInit.headers,
+        },
+        credentials: "include",
+        cache: "no-store",
+      });
+    } catch (networkErr) {
+      if (process.env.NODE_ENV !== "production") {
+        console.error("[apiFetch] Network/CORS error", {
+          method: fetchInit.method ?? "GET",
+          path: normalizedPath,
+          reason: networkErr instanceof Error ? networkErr.message : String(networkErr),
+        });
+      }
+      throw new ApiClientError(
+        "Unable to reach the store API right now. Please check your connection and try again.",
+        0,
+        "network_error",
+      );
+    }
   };
 
   let response = await doRequest();
@@ -130,11 +145,22 @@ export async function apiFetch<T>(path: string, init?: ApiFetchOptions): Promise
     } catch {
       payload = null;
     }
+    const requestId = payload?.request_id ?? response.headers.get("x-request-id");
+    const code = payload?.error?.code ?? "http_error";
+    if (process.env.NODE_ENV !== "production" && response.status >= 500) {
+      console.error("[apiFetch] Server error", {
+        method: fetchInit.method ?? "GET",
+        path: normalizedPath,
+        status: response.status,
+        code,
+        requestId,
+      });
+    }
     throw new ApiClientError(
       payload?.error?.message ?? `Request failed with status ${response.status}.`,
       response.status,
-      payload?.error?.code ?? "http_error",
-      payload?.request_id ?? response.headers.get("x-request-id"),
+      code,
+      requestId,
       payload?.error?.details ?? [],
     );
   }
@@ -143,7 +169,22 @@ export async function apiFetch<T>(path: string, init?: ApiFetchOptions): Promise
     return undefined as T;
   }
 
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch {
+    if (process.env.NODE_ENV !== "production") {
+      console.error("[apiFetch] Invalid JSON response", {
+        method: fetchInit.method ?? "GET",
+        path: normalizedPath,
+        status: response.status,
+      });
+    }
+    throw new ApiClientError(
+      "Received an unexpected response from the server. Please try again.",
+      response.status,
+      "invalid_response",
+    );
+  }
 }
 
 export async function fetchBackendHealth(): Promise<{

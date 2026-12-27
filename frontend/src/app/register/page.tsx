@@ -52,6 +52,13 @@ export default function RegisterPage() {
       setUser(data.user);
       router.replace("/account");
     } catch (error) {
+      if (process.env.NODE_ENV !== "production") {
+        console.error("[register] Account creation failed", {
+          code: error instanceof ApiClientError ? error.code : "unknown",
+          status: error instanceof ApiClientError ? error.status : 0,
+          requestId: error instanceof ApiClientError ? error.requestId : null,
+        });
+      }
       if (error instanceof ApiClientError) {
         setServerError(error.message);
       } else {

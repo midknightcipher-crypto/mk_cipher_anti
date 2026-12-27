@@ -1,14 +1,18 @@
 from functools import lru_cache
+from pathlib import Path
+from urllib.parse import urlparse
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_BACKEND_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 class Settings(BaseSettings):
     """Typed application settings loaded from environment / backend/.env."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=_BACKEND_ENV_FILE,
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -22,6 +26,7 @@ class Settings(BaseSettings):
     default_currency: str = "INR"
 
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    cors_origin_regex: str = ""
 
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/midknight_cipher"
     db_pool_size: int = 5
@@ -83,9 +88,63 @@ class Settings(BaseSettings):
             raise ValueError("default_currency must be a 3-letter ISO-4217 code")
         return normalized
 
+    @field_validator("database_url")
+    @classmethod
+    def normalize_database_url(cls, value: str) -> str:
+        url = value.strip()
+        if url.startswith("postgres://"):
+            return "postgresql+psycopg://" + url[len("postgres://") :]
+        if url.startswith("postgresql://"):
+            return "postgresql+psycopg://" + url[len("postgresql://") :]
+        return url
+
+    @field_validator("frontend_url")
+    @classmethod
+    def normalize_frontend_url(cls, value: str) -> str:
+        return value.strip().rstrip("/")
+
+    @field_validator("cookie_samesite")
+    @classmethod
+    def validate_cookie_samesite(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in {"lax", "strict", "none"}:
+            raise ValueError("cookie_samesite must be one of ['lax', 'none', 'strict']")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_deployment_security(self) -> "Settings":
+        if self.cookie_samesite == "none" and not self.cookie_secure:
+            raise ValueError(
+                "COOKIE_SECURE must be true when COOKIE_SAMESITE=none "
+                "(browsers reject SameSite=None cookies without Secure)."
+            )
+        if self.environment == "production":
+            secret = self.jwt_secret_key.strip()
+            if not secret or secret.startswith("replace-with") or len(secret) < 32:
+                raise ValueError(
+                    "JWT_SECRET_KEY must be set to a strong random value of at least "
+                    "32 characters in production (.env or host environment)."
+                )
+        return self
+
     @property
     def cors_origin_list(self) -> list[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        origins: list[str] = []
+        seen: set[str] = set()
+        for raw in self.cors_origins.split(","):
+            cleaned = raw.strip().strip('"').strip("'").rstrip("/")
+            if cleaned and cleaned not in seen:
+                origins.append(cleaned)
+                seen.add(cleaned)
+
+        if self.frontend_url:
+            parsed = urlparse(self.frontend_url)
+            if parsed.scheme in {"http", "https"} and parsed.netloc:
+                fe_origin = f"{parsed.scheme}://{parsed.netloc}"
+                if fe_origin not in seen:
+                    origins.append(fe_origin)
+                    seen.add(fe_origin)
+        return origins
 
 
 @lru_cache

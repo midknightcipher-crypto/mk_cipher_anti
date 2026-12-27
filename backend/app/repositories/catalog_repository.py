@@ -1,11 +1,12 @@
 """Data access layer for public catalog, product cards, filtering, search, and detail."""
 
+import re
 from datetime import UTC, datetime
 from math import ceil
 from uuid import UUID
 
 from fastapi import status
-from sqlalchemy import asc, desc, func, or_, select
+from sqlalchemy import and_, asc, desc, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.core.exceptions import AppError
@@ -59,6 +60,261 @@ from app.schemas.storefront import (
 
 def _available_stock_expr():
     return func.greatest(0, Inventory.quantity_on_hand - Inventory.quantity_reserved)
+
+
+# Canonical alias groups (compact alphanumeric lowercase forms) so queries like
+# "tshirt", "t shirt", "T-Shirt", "tees", "vneck", "mc ts 001", etc. resolve cleanly.
+SEARCH_ALIAS_GROUPS: tuple[frozenset[str], ...] = (
+    frozenset({"tshirt", "tshirts", "tee", "tees"}),
+    frozenset({"shirt", "shirts"}),
+    frozenset({"jean", "jeans", "denim"}),
+    frozenset({"vneck", "vnecks"}),
+    frozenset({"roundneck", "roundnecks", "crewneck", "crewnecks"}),
+    frozenset({"fullsleeve", "fullsleeves", "longsleeve", "longsleeves"}),
+    frozenset({"halfsleeve", "halfsleeves", "shortsleeve", "shortsleeves"}),
+    frozenset({"oversize", "oversized"}),
+    frozenset({"polo", "polos", "poloshirt", "poloshirts"}),
+    frozenset({"trouser", "trousers", "pant", "pants"}),
+)
+
+_ALIAS_LOOKUP: dict[str, frozenset[str]] = {
+    term: group for group in SEARCH_ALIAS_GROUPS for term in group
+}
+
+# Preserve short garment phrases when compacting multi-word queries like "t shirt" -> "tshirt".
+_JOINABLE_QUERY_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bt[\s\-_]+shirts?\b", re.IGNORECASE), "tshirt"),
+    (re.compile(r"\bv[\s\-_]+necks?\b", re.IGNORECASE), "vneck"),
+    (re.compile(r"\bround[\s\-_]+necks?\b", re.IGNORECASE), "roundneck"),
+    (re.compile(r"\bcrew[\s\-_]+necks?\b", re.IGNORECASE), "crewneck"),
+    (re.compile(r"\bfull[\s\-_]+sleeves?\b", re.IGNORECASE), "fullsleeve"),
+    (re.compile(r"\bhalf[\s\-_]+sleeves?\b", re.IGNORECASE), "halfsleeve"),
+    (re.compile(r"\blong[\s\-_]+sleeves?\b", re.IGNORECASE), "longsleeve"),
+    (re.compile(r"\bshort[\s\-_]+sleeves?\b", re.IGNORECASE), "shortsleeve"),
+    (re.compile(r"\bpolo[\s\-_]+shirts?\b", re.IGNORECASE), "poloshirt"),
+)
+
+
+def compact_search_text(value: str) -> str:
+    """Lowercase and remove all punctuation, hyphens, and whitespace for fuzzy matching."""
+    return re.sub(r"[^a-z0-9]+", "", value.lower())
+
+
+def tokenize_search_query(query: str) -> list[str]:
+    """Split a search query into normalized tokens, joining common hyphenated garment phrases."""
+    pre = query.strip()
+    for rx, replacement in _JOINABLE_QUERY_PATTERNS:
+        pre = rx.sub(replacement, pre)
+    raw_tokens = re.split(r"[\s,/]+", pre)
+    tokens: list[str] = []
+    for raw in raw_tokens:
+        compact = compact_search_text(raw)
+        if compact and compact not in tokens:
+            tokens.append(compact)
+    return tokens
+
+
+def expand_search_token(token: str) -> list[str]:
+    """Expand a compact lowercase token with singular/plural forms and category aliases."""
+    compact = compact_search_text(token)
+    if not compact:
+        return []
+    expanded: set[str] = {compact}
+
+    # Alias lookup before stemming
+    if compact in _ALIAS_LOOKUP:
+        expanded.update(_ALIAS_LOOKUP[compact])
+
+    # Lightweight singular/plural stemming
+    if len(compact) >= 4:
+        if compact.endswith("ies") and len(compact) > 4:
+            expanded.add(compact[:-3] + "y")
+        elif compact.endswith("es") and len(compact) > 4:
+            expanded.add(compact[:-2])
+            expanded.add(compact[:-1])
+        elif compact.endswith("s") and not compact.endswith("ss"):
+            expanded.add(compact[:-1])
+        else:
+            expanded.add(compact + "s")
+
+    # Alias lookup on any newly generated stems (e.g. "tshirts" -> "tshirt" -> "tee")
+    for candidate in list(expanded):
+        if candidate in _ALIAS_LOOKUP:
+            expanded.update(_ALIAS_LOOKUP[candidate])
+
+    return sorted(expanded)
+
+
+def _sql_compact(column):
+    return func.regexp_replace(func.lower(func.coalesce(column, "")), r"[^a-z0-9]+", "", "g")
+
+
+def _term_clause_for_fields(term: str, *, fields: list, word_boundary_fields: list | None = None):
+    """Build a safe parameterized match clause for a single compact term.
+
+    Short terms (<= 4 chars, e.g. 'tee', 'polo') use PostgreSQL word-boundary regex
+    so they match 'Oversized Tee' without falsely matching 'steel' or 'sleeve'.
+    """
+    if len(term) <= 4:
+        boundary_pattern = rf"\m{re.escape(term)}\M"
+        targets = word_boundary_fields if word_boundary_fields is not None else fields
+        return or_(*(col.op("~*")(boundary_pattern) for col in targets))
+    like_pattern = f"%{term}%"
+    return or_(*(_sql_compact(col).like(like_pattern) for col in fields))
+
+
+def _build_token_match_clause(token: str, *, parent_cat, include_descriptions: bool = True):
+    expanded = expand_search_token(token)
+    compact_token = compact_search_text(token)
+
+    primary_fields = [
+        Product.name,
+        Category.name,
+        Category.slug,
+        parent_cat.name,
+        parent_cat.slug,
+        Product.sku_prefix,
+    ]
+    desc_fields = (
+        [Product.short_description, Product.description] if include_descriptions else []
+    )
+
+    clauses = []
+    for term in expanded:
+        # Exact/compact user token can also search SKU and descriptions;
+        # short alias stems stick to primary fields + word boundaries to avoid noise.
+        if term == compact_token and len(term) >= 4:
+            clauses.append(
+                _term_clause_for_fields(
+                    term,
+                    fields=[*primary_fields, *desc_fields],
+                    word_boundary_fields=primary_fields,
+                )
+            )
+            clauses.append(
+                Product.id.in_(
+                    select(ProductVariant.product_id).where(
+                        ProductVariant.is_active.is_(True),
+                        _sql_compact(ProductVariant.sku).like(f"%{term}%"),
+                    )
+                )
+            )
+        else:
+            clauses.append(
+                _term_clause_for_fields(
+                    term,
+                    fields=primary_fields,
+                    word_boundary_fields=primary_fields,
+                )
+            )
+
+        tag_col_filter = (
+            or_(
+                Tag.name.op("~*")(rf"\m{re.escape(term)}\M"),
+                Tag.slug.op("~*")(rf"\m{re.escape(term)}\M"),
+            )
+            if len(term) <= 4
+            else or_(
+                _sql_compact(Tag.name).like(f"%{term}%"),
+                _sql_compact(Tag.slug).like(f"%{term}%"),
+            )
+        )
+        clauses.append(
+            Product.id.in_(
+                select(ProductTag.product_id)
+                .join(Tag, Tag.id == ProductTag.tag_id)
+                .where(tag_col_filter)
+            )
+        )
+
+    return or_(*clauses)
+
+
+def _build_product_search_filter(query: str, *, parent_cat, include_descriptions: bool = True):
+    """Build normalized, punctuation-insensitive, alias-aware SQL search filter."""
+    q_clean = query.strip()
+    raw_pattern = f"%{q_clean}%"
+    compact_q = compact_search_text(q_clean)
+
+    # Full-phrase direct match (handles exact SKUs, names, substrings, and pasted slugs)
+    direct_clauses = [
+        Product.name.ilike(raw_pattern),
+        Category.name.ilike(raw_pattern),
+        Category.slug.ilike(raw_pattern),
+        parent_cat.name.ilike(raw_pattern),
+        parent_cat.slug.ilike(raw_pattern),
+        Product.sku_prefix.ilike(raw_pattern),
+        Product.id.in_(
+            select(ProductVariant.product_id).where(
+                ProductVariant.is_active.is_(True),
+                ProductVariant.sku.ilike(raw_pattern),
+            )
+        ),
+        Product.id.in_(
+            select(ProductTag.product_id)
+            .join(Tag, Tag.id == ProductTag.tag_id)
+            .where(or_(Tag.name.ilike(raw_pattern), Tag.slug.ilike(raw_pattern)))
+        ),
+    ]
+    if include_descriptions:
+        direct_clauses.extend(
+            [
+                Product.short_description.ilike(raw_pattern),
+                Product.description.ilike(raw_pattern),
+            ]
+        )
+
+    # Full compact match handles "mcts001" -> "MC-TS-001", "tshirt" -> "T-Shirt", etc.
+    if compact_q:
+        compact_pattern = f"%{compact_q}%"
+        compact_fields = [
+            Product.name,
+            Category.name,
+            Category.slug,
+            parent_cat.name,
+            parent_cat.slug,
+            Product.sku_prefix,
+        ]
+        if include_descriptions:
+            compact_fields.append(Product.short_description)
+        direct_clauses.extend(
+            _sql_compact(col).like(compact_pattern) for col in compact_fields
+        )
+        direct_clauses.append(
+            Product.id.in_(
+                select(ProductVariant.product_id).where(
+                    ProductVariant.is_active.is_(True),
+                    _sql_compact(ProductVariant.sku).like(compact_pattern),
+                )
+            )
+        )
+        direct_clauses.append(
+            Product.id.in_(
+                select(ProductTag.product_id)
+                .join(Tag, Tag.id == ProductTag.tag_id)
+                .where(
+                    or_(
+                        _sql_compact(Tag.name).like(compact_pattern),
+                        _sql_compact(Tag.slug).like(compact_pattern),
+                    )
+                )
+            )
+        )
+
+    # Tokenized alias + singular/plural match (all tokens must match product fields)
+    tokens = tokenize_search_query(q_clean)
+    if tokens:
+        token_and = and_(
+            *(
+                _build_token_match_clause(
+                    tok, parent_cat=parent_cat, include_descriptions=include_descriptions
+                )
+                for tok in tokens
+            )
+        )
+        return or_(or_(*direct_clauses), token_and)
+
+    return or_(*direct_clauses)
 
 
 def _active_product_stock_subquery():
@@ -957,7 +1213,7 @@ class CatalogRepository:
                     id=UUID(int=1),
                     name="New Arrivals",
                     slug="new-arrivals",
-                    description="The latest monochrome silhouettes added to MIDKNIGHT CIPHER.",
+                    description="The latest monochrome silhouettes, fresh from the studio.",
                 )
             elif collection_slug == "featured":
                 base = base.where(Product.is_featured.is_(True))
@@ -1026,30 +1282,10 @@ class CatalogRepository:
         # Compute facets scoped to category/subcategory so filter options remain discoverable
         facets = CatalogRepository.compute_facets_for_category_ids(db, facet_category_ids)
 
-        if search_query:
-            q_clean = search_query.strip()
-            pattern = f"%{q_clean}%"
-            tag_match = (
-                select(ProductTag.product_id)
-                .join(Tag, Tag.id == ProductTag.tag_id)
-                .where(or_(Tag.name.ilike(pattern), Tag.slug.ilike(pattern)))
-            )
-            sku_match = select(ProductVariant.product_id).where(
-                ProductVariant.is_active.is_(True),
-                ProductVariant.sku.ilike(pattern),
-            )
+        if search_query and search_query.strip():
             base = base.where(
-                or_(
-                    Product.name.ilike(pattern),
-                    Product.short_description.ilike(pattern),
-                    Product.description.ilike(pattern),
-                    Category.name.ilike(pattern),
-                    Category.slug.ilike(pattern),
-                    parent_cat.name.ilike(pattern),
-                    parent_cat.slug.ilike(pattern),
-                    Product.sku_prefix.ilike(pattern),
-                    Product.id.in_(sku_match),
-                    Product.id.in_(tag_match),
+                _build_product_search_filter(
+                    search_query, parent_cat=parent_cat, include_descriptions=True
                 )
             )
 
@@ -1428,11 +1664,9 @@ class CatalogRepository:
                 popular_terms=popular_terms,
             )
 
-        pattern = f"%{q_clean}%"
         parent_cat = aliased(Category)
-        sku_match = select(ProductVariant.product_id).where(
-            ProductVariant.is_active.is_(True),
-            ProductVariant.sku.ilike(pattern),
+        prod_search_filter = _build_product_search_filter(
+            q_clean, parent_cat=parent_cat, include_descriptions=True
         )
         prod_rows = db.execute(
             select(Product, Category)
@@ -1442,14 +1676,7 @@ class CatalogRepository:
                 Product.status == "active",
                 Product.deleted_at.is_(None),
                 Category.is_active.is_(True),
-                or_(
-                    Product.name.ilike(pattern),
-                    Product.sku_prefix.ilike(pattern),
-                    Product.short_description.ilike(pattern),
-                    Category.name.ilike(pattern),
-                    parent_cat.name.ilike(pattern),
-                    Product.id.in_(sku_match),
-                ),
+                prod_search_filter,
             )
             .order_by(
                 desc(Product.name.ilike(f"{q_clean}%")),
@@ -1475,12 +1702,31 @@ class CatalogRepository:
             for pid, url in img_rows:
                 primary_imgs.setdefault(pid, url)
 
+        cat_tokens = tokenize_search_query(q_clean)
+        cat_match_clauses = [
+            Category.name.ilike(f"%{q_clean}%"),
+            Category.slug.ilike(f"%{q_clean}%"),
+        ]
+        compact_q = compact_search_text(q_clean)
+        if compact_q:
+            cat_match_clauses.extend(
+                [
+                    _sql_compact(Category.name).like(f"%{compact_q}%"),
+                    _sql_compact(Category.slug).like(f"%{compact_q}%"),
+                ]
+            )
+        for tok in cat_tokens:
+            for term in expand_search_token(tok):
+                cat_match_clauses.append(
+                    _term_clause_for_fields(term, fields=[Category.name, Category.slug])
+                )
+
         cat_rows = db.execute(
             select(Category, parent_cat.slug)
             .outerjoin(parent_cat, parent_cat.id == Category.parent_id)
             .where(
                 Category.is_active.is_(True),
-                or_(Category.name.ilike(pattern), Category.slug.ilike(pattern)),
+                or_(*cat_match_clauses),
             )
             .order_by(Category.parent_id.is_not(None), Category.sort_order.asc())
             .limit(5)

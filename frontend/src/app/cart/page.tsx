@@ -89,7 +89,7 @@ export default function CartPage() {
       <div className="mb-10 flex flex-col justify-between gap-4 border-b border-hairline pb-6 sm:flex-row sm:items-end">
         <div>
           <p className="text-[11px] font-medium uppercase tracking-nav text-stone">
-            MIDKNIGHT CIPHER
+            Your Selection
           </p>
           <h1 className="mt-2 font-display text-4xl font-normal text-obsidian sm:text-5xl">
             Shopping Bag ({cart.item_count})

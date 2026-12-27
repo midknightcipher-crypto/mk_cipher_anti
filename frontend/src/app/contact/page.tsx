@@ -52,6 +52,7 @@ export default function ContactPage() {
     try {
       const res = await apiFetch<ContactMessageResponse>("/contact", {
         method: "POST",
+        skipAuthRefresh: true,
         body: JSON.stringify({
           ...values,
           phone: values.phone || null,
@@ -60,6 +61,13 @@ export default function ContactPage() {
       setStatusMessage({ type: "success", text: res.message });
       reset();
     } catch (err) {
+      if (process.env.NODE_ENV !== "production") {
+        console.error("[contact] Submission failed", {
+          code: err instanceof ApiClientError ? err.code : "unknown",
+          status: err instanceof ApiClientError ? err.status : 0,
+          requestId: err instanceof ApiClientError ? err.requestId : null,
+        });
+      }
       setStatusMessage({
         type: "error",
         text: err instanceof ApiClientError ? err.message : "Could not send message right now.",
