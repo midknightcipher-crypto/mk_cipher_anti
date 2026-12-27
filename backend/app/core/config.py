@@ -1,3 +1,4 @@
+import json
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlparse
@@ -129,9 +130,24 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
+        raw_value = self.cors_origins.strip()
+        raw_items: list[str]
+        if raw_value.startswith("["):
+            try:
+                parsed_json = json.loads(raw_value)
+                raw_items = (
+                    [str(item) for item in parsed_json]
+                    if isinstance(parsed_json, list)
+                    else [raw_value]
+                )
+            except json.JSONDecodeError:
+                raw_items = raw_value.strip("[]").split(",")
+        else:
+            raw_items = raw_value.split(",")
+
         origins: list[str] = []
         seen: set[str] = set()
-        for raw in self.cors_origins.split(","):
+        for raw in raw_items:
             cleaned = raw.strip().strip('"').strip("'").rstrip("/")
             if cleaned and cleaned not in seen:
                 origins.append(cleaned)
