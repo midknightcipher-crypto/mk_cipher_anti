@@ -6,7 +6,11 @@ import { notFound, redirect } from "next/navigation";
 import { CategoryBrowser } from "@/components/catalog/category-browser";
 import type { FilterValues } from "@/components/catalog/filter-drawer";
 import { Button } from "@/components/ui/button";
-import { fetchCategoriesTreeServer, fetchCategoryDetailServer, fetchProductsServer } from "@/lib/storefront-api";
+import {
+  fetchCategoriesTreeServer,
+  fetchCategoryDetailResult,
+  fetchProductsServer,
+} from "@/lib/storefront-api";
 import { SITE_CONFIG } from "@/lib/constants";
 
 export const dynamic = "force-dynamic";
@@ -32,9 +36,9 @@ interface CategoryPageProps {
 
 export async function generateMetadata({ params }: CategoryPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const detail = await fetchCategoryDetailServer(slug);
+  const { data: detail, notFound: isMissing } = await fetchCategoryDetailResult(slug);
   if (!detail) {
-    return { title: "Category Not Found" };
+    return { title: isMissing ? "Category Not Found" : "Catalog Temporarily Unavailable" };
   }
   const title = detail.seo_title ?? detail.name;
   const description = detail.seo_description ?? detail.description ?? SITE_CONFIG.tagline;
@@ -63,14 +67,40 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
   const { slug } = await params;
   const sp = await searchParams;
 
-  const [categoryDetail, parentCategories] = await Promise.all([
-    fetchCategoryDetailServer(slug),
+  const [categoryResult, parentCategories] = await Promise.all([
+    fetchCategoryDetailResult(slug),
     fetchCategoriesTreeServer(),
   ]);
 
-  if (!categoryDetail) {
+  if (categoryResult.notFound) {
     notFound();
   }
+
+  if (categoryResult.error || !categoryResult.data) {
+    return (
+      <div className="container flex min-h-[60vh] flex-col items-center justify-center py-20 text-center">
+        <p className="text-[11px] font-medium uppercase tracking-nav text-stone">
+          Catalog Unavailable
+        </p>
+        <h1 className="mt-2 font-display text-4xl font-normal text-obsidian">
+          Unable to load this category right now
+        </h1>
+        <p className="mt-3 max-w-md text-sm text-stone">
+          {categoryResult.error ?? "Please try again in a moment."}
+        </p>
+        <div className="mt-6 flex gap-3">
+          <Link href={`/categories/${slug}`}>
+            <Button>Retry</Button>
+          </Link>
+          <Link href="/status">
+            <Button variant="outline">Check Status</Button>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const categoryDetail = categoryResult.data;
 
   // If user visits a subcategory slug directly (e.g. /categories/v-neck),
   // redirect cleanly to /categories/t-shirts?subcategory=v-neck so the parent

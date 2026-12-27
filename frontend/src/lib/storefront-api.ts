@@ -50,7 +50,7 @@ export async function fetchHomepageServer(): Promise<{
   } catch {
     return {
       data: null,
-      error: "Unable to reach the MIDKNIGHT CIPHER store API. Please ensure FastAPI is running.",
+      error: "Unable to reach the store API right now. Please try again in a moment.",
     };
   }
 }
@@ -68,17 +68,43 @@ export async function fetchCategoriesTreeServer(): Promise<CategoryTree[]> {
   }
 }
 
-export async function fetchCategoryDetailServer(slug: string): Promise<CategoryDetail | null> {
+export interface ServerFetchResult<T> {
+  data: T | null;
+  notFound: boolean;
+  error: string | null;
+}
+
+export async function fetchCategoryDetailResult(
+  slug: string,
+): Promise<ServerFetchResult<CategoryDetail>> {
   try {
     const res = await fetch(`${SITE_CONFIG.apiBaseUrl}/categories/${encodeURIComponent(slug)}`, {
       headers: { Accept: "application/json" },
       cache: "no-store",
     });
-    if (!res.ok) return null;
-    return (await res.json()) as CategoryDetail;
+    if (res.status === 404) {
+      return { data: null, notFound: true, error: null };
+    }
+    if (!res.ok) {
+      return {
+        data: null,
+        notFound: false,
+        error: `Catalog service returned HTTP ${res.status}. Please try again shortly.`,
+      };
+    }
+    return { data: (await res.json()) as CategoryDetail, notFound: false, error: null };
   } catch {
-    return null;
+    return {
+      data: null,
+      notFound: false,
+      error: "Unable to connect to the catalog service. Please try again shortly.",
+    };
   }
+}
+
+export async function fetchCategoryDetailServer(slug: string): Promise<CategoryDetail | null> {
+  const result = await fetchCategoryDetailResult(slug);
+  return result.data;
 }
 
 export async function fetchProductsServer(params: {
@@ -140,20 +166,40 @@ export async function fetchProductsServer(params: {
   } catch {
     return {
       data: null,
-      error: "Unable to connect to the catalog API. Please verify FastAPI is running.",
+      error: "Unable to connect to the catalog service. Please try again shortly.",
     };
   }
 }
 
-export async function fetchProductDetailServer(slug: string): Promise<ProductDetail | null> {
+export async function fetchProductDetailResult(
+  slug: string,
+): Promise<ServerFetchResult<ProductDetail>> {
   try {
     const res = await fetch(`${SITE_CONFIG.apiBaseUrl}/products/${encodeURIComponent(slug)}`, {
       headers: { Accept: "application/json" },
       cache: "no-store",
     });
-    if (!res.ok) return null;
-    return (await res.json()) as ProductDetail;
+    if (res.status === 404) {
+      return { data: null, notFound: true, error: null };
+    }
+    if (!res.ok) {
+      return {
+        data: null,
+        notFound: false,
+        error: `Product service returned HTTP ${res.status}. Please try again shortly.`,
+      };
+    }
+    return { data: (await res.json()) as ProductDetail, notFound: false, error: null };
   } catch {
-    return null;
+    return {
+      data: null,
+      notFound: false,
+      error: "Unable to connect to the product service. Please try again shortly.",
+    };
   }
+}
+
+export async function fetchProductDetailServer(slug: string): Promise<ProductDetail | null> {
+  const result = await fetchProductDetailResult(slug);
+  return result.data;
 }

@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { ProductDetailClient } from "@/components/catalog/product-detail-client";
+import { Button } from "@/components/ui/button";
 import { SITE_CONFIG } from "@/lib/constants";
-import { fetchProductDetailServer } from "@/lib/storefront-api";
+import { fetchProductDetailResult } from "@/lib/storefront-api";
 
 export const dynamic = "force-dynamic";
 
@@ -13,9 +15,9 @@ interface ProductPageProps {
 
 export async function generateMetadata({ params }: ProductPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const product = await fetchProductDetailServer(slug);
+  const { data: product, notFound: isMissing } = await fetchProductDetailResult(slug);
   if (!product) {
-    return { title: "Product Not Found" };
+    return { title: isMissing ? "Product Not Found" : "Product Temporarily Unavailable" };
   }
   const title = product.seo_title ?? product.name;
   const description = product.seo_description ?? product.short_description ?? SITE_CONFIG.tagline;
@@ -36,10 +38,34 @@ export async function generateMetadata({ params }: ProductPageProps): Promise<Me
 
 export default async function ProductDetailPage({ params }: ProductPageProps) {
   const { slug } = await params;
-  const product = await fetchProductDetailServer(slug);
+  const { data: product, notFound: isMissing, error } = await fetchProductDetailResult(slug);
 
-  if (!product) {
+  if (isMissing) {
     notFound();
+  }
+
+  if (error || !product) {
+    return (
+      <div className="container flex min-h-[60vh] flex-col items-center justify-center py-20 text-center">
+        <p className="text-[11px] font-medium uppercase tracking-nav text-stone">
+          Product Unavailable
+        </p>
+        <h1 className="mt-2 font-display text-4xl font-normal text-obsidian">
+          Unable to load this piece right now
+        </h1>
+        <p className="mt-3 max-w-md text-sm text-stone">
+          {error ?? "Please try again in a moment."}
+        </p>
+        <div className="mt-6 flex gap-3">
+          <Link href={`/products/${slug}`}>
+            <Button>Retry</Button>
+          </Link>
+          <Link href="/categories">
+            <Button variant="outline">Browse Categories</Button>
+          </Link>
+        </div>
+      </div>
+    );
   }
 
   const inStock = product.variants.some((v) => v.available_stock > 0);

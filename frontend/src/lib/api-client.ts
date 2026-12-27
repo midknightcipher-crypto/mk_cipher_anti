@@ -211,7 +211,7 @@ export async function fetchBackendHealth(): Promise<{
     return {
       ok: false,
       data: null,
-      error: "Backend API is unreachable. Start FastAPI on port 8000 to verify live connectivity.",
+      error: "Backend API is unreachable. Please verify the API service is running and configured.",
     };
   }
 }

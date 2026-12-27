@@ -27,13 +27,29 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         f"{parsed_db.username or 'unknown'}@{parsed_db.hostname or 'unknown'}"
         f":{parsed_db.port or 5432}{parsed_db.path or ''}"
     )
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-        logger.info("Database connection verified successfully (%s)", db_target)
-    except Exception as e:
-        logger.error("Failed to connect to database on startup (%s): %s", db_target, e)
-        raise RuntimeError(f"Database connection failed ({db_target}): {e}") from e
+    last_error: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            logger.info("Database connection verified successfully (%s)", db_target)
+            last_error = None
+            break
+        except Exception as e:
+            last_error = e
+            logger.warning(
+                "Database connection attempt %d/3 failed (%s): %s",
+                attempt,
+                db_target,
+                type(e).__name__,
+            )
+            if attempt < 3:
+                time.sleep(2)
+    if last_error is not None:
+        logger.error("Failed to connect to database on startup (%s): %s", db_target, last_error)
+        raise RuntimeError(
+            f"Database connection failed ({db_target}): {last_error}"
+        ) from last_error
 
     yield
 
@@ -103,6 +119,17 @@ def create_app() -> FastAPI:
         settings.cookie_secure,
         settings.cookie_samesite,
     )
+
+    @app.get("/health", include_in_schema=False)
+    def root_health(response: Response) -> dict[str, object]:
+        from app.db.session import SessionLocal
+        from app.services.health_service import HealthService
+
+        with SessionLocal() as db:
+            result = HealthService(settings=settings).get_health(db)
+        if result.status != "ok":
+            response.status_code = 503
+        return result.model_dump()
 
     @app.get("/", include_in_schema=False)
     def root() -> dict[str, str]:
