@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     default_currency: str = "INR"
 
-    cors_origins: str = "https://mk-cipher-anti.vercel.app/,http://127.0.0.1:3000"
+    cors_origins: str = "https://mk-cipher-anti.vercel.app,http://127.0.0.1:3000"
     cors_origin_regex: str = ""
 
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/midknight_cipher"
